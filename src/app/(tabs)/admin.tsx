@@ -10,11 +10,18 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Card, Header, StatCard } from '../../components/ui';
 import { AdminScreenSkeleton } from '../../components/Skeleton';
+import { Card, Header, StatCard } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
-import { useTheme } from '../../theme/ThemeContext';
-import { getPlatePhotoUrl, getRecentMealComments, MealComment } from '../../lib/ratings';
+import { haptic } from '../../lib/haptics';
+import { seedDemoRatings } from '../../lib/meals';
+import {
+  formatReviewTime,
+  getPlatePhotoUrl,
+  getRecentMealComments,
+  MealComment,
+  sortCommentsByTimeAdded,
+} from '../../lib/ratings';
 import { supabase } from '../../lib/supabase';
 import { dayLabel } from '../../lib/utils';
 import {
@@ -24,6 +31,7 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../../theme/designSystem';
+import { useTheme } from '../../theme/ThemeContext';
 
 type Summary = {
   total_ratings: number;
@@ -35,11 +43,19 @@ type Tag = { tag: string; n: number };
 type TypeAvg = { meal_type: string; avg_stars: number; n: number };
 type Worst = { meal_date: string; meal_type: string; avg_stars: number; n: number };
 
+type TimeRange = 'all' | '30' | '7';
+
+const TIME_RANGES: { key: TimeRange; label: string; days: number }[] = [
+  { key: 'all', label: 'All Time', days: 3650 },
+  { key: '30', label: 'Past 30 Days', days: 30 },
+  { key: '7', label: 'Past 7 Days', days: 7 },
+];
+
 const ratingColor = (v: number) =>
   v >= 4 ? COLORS.success : v >= 3 ? COLORS.warning : COLORS.danger;
 
 export default function Admin() {
-  const { hostelName, role } = useAuth();
+  const { hostelId, hostelName, role } = useAuth();
   const router = useRouter();
   const { isDark, colors } = useTheme();
 
@@ -60,17 +76,20 @@ export default function Admin() {
     rating: number;
     comment?: string;
   } | null>(null);
+  const [timeRange, setTimeRange] = useState<TimeRange>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (overrideRange?: TimeRange) => {
+    const activeKey = overrideRange ?? timeRange;
+    const range = TIME_RANGES.find((r) => r.key === activeKey) ?? TIME_RANGES[0];
     const [a, b, c, d, recentComments] = await Promise.all([
-      supabase.rpc('admin_summary', { p_days: 7 }),
-      supabase.rpc('admin_tag_counts', { p_days: 7 }),
-      supabase.rpc('admin_meal_type_avg', { p_days: 7 }),
-      supabase.rpc('admin_worst_meals', { p_days: 7 }),
-      getRecentMealComments(15),
+      supabase.rpc('admin_summary', { p_days: range.days }),
+      supabase.rpc('admin_tag_counts', { p_days: range.days }),
+      supabase.rpc('admin_meal_type_avg', { p_days: range.days }),
+      supabase.rpc('admin_worst_meals', { p_days: range.days }),
+      getRecentMealComments(100, hostelId),
     ]);
     const err = a.error || b.error || c.error || d.error;
     if (err) {
@@ -82,8 +101,14 @@ export default function Admin() {
     setTags((b.data ?? []) as Tag[]);
     setTypes((c.data ?? []) as TypeAvg[]);
     setWorst((d.data ?? []) as Worst[]);
-    setComments(recentComments);
-  }, []);
+    setComments(sortCommentsByTimeAdded(recentComments));
+  }, [hostelId, timeRange]);
+
+  const handleRangeChange = (key: TimeRange) => {
+    haptic.selection();
+    setTimeRange(key);
+    load(key);
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -111,12 +136,14 @@ export default function Admin() {
 
   if (role !== 'admin') return null;
 
+  const rangeConfig = TIME_RANGES.find((r) => r.key === timeRange) ?? TIME_RANGES[0];
+
   if (loading) {
     return (
       <View style={[s.screen, { backgroundColor: colors.background }]}>
         <Header
           title="Admin Dashboard"
-          subtitle={`Last 7 days · ${hostelName || 'Hostel'}`}
+          subtitle={`${rangeConfig.label} · ${hostelName || 'Hostel'}`}
         />
         <AdminScreenSkeleton />
       </View>
@@ -132,7 +159,7 @@ export default function Admin() {
     <View style={[s.screen, { backgroundColor: colors.background }]}>
       <Header
         title="Admin Dashboard"
-        subtitle={`Last 7 days · ${hostelName || 'Hostel'}`}
+        subtitle={`${rangeConfig.label} · ${hostelName || 'Hostel'}`}
       />
 
       <ScrollView
@@ -155,6 +182,36 @@ export default function Admin() {
             <Text style={s.errorText}>Couldn&apos;t load: {error}</Text>
           </View>
         )}
+
+        {/* Time Range Filter Bar */}
+        <View style={s.rangeBar}>
+          {TIME_RANGES.map((r) => {
+            const active = timeRange === r.key;
+            return (
+              <Pressable
+                key={r.key}
+                onPress={() => handleRangeChange(r.key)}
+                style={[
+                  s.rangeTab,
+                  {
+                    backgroundColor: active ? colors.primary : colors.surface,
+                    borderColor: active ? colors.primary : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    s.rangeTabText,
+                    { color: active ? COLORS.textInverse : colors.textSecondary },
+                    active && { fontWeight: '700' },
+                  ]}
+                >
+                  {r.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
 
         {/* 2x2 Bento-Style KPI Grid */}
         <View style={s.bentoGrid}>
@@ -186,7 +243,7 @@ export default function Admin() {
           <Text style={[s.sectionHeader, { color: colors.textMuted }]}>REQUIRES ATTENTION</Text>
           {worst.length === 0 ? (
             <Card variant="bordered">
-              <Text style={[s.emptyNotice, { color: colors.textMuted }]}>No meals flagged for attention this week.</Text>
+              <Text style={[s.emptyNotice, { color: colors.textMuted }]}>No meals flagged for attention.</Text>
             </Card>
           ) : (
             worst.map((w, i) => (
@@ -310,7 +367,7 @@ export default function Admin() {
                       onPress={() =>
                         setSelectedPhoto({
                           url,
-                          title: `${c.meal_type ? c.meal_type[0].toUpperCase() + c.meal_type.slice(1) : 'Meal'} · ${c.meal_date ? dayLabel(c.meal_date) : ''}`,
+                          title: `${c.meal_type ? c.meal_type[0].toUpperCase() + c.meal_type.slice(1) : 'Meal'} · ${c.meal_date ? dayLabel(c.meal_date) : ''}${c.created_at ? ` · ${formatReviewTime(c.created_at)}` : ''}`,
                           rating: c.rating,
                           comment: c.comment,
                         })
@@ -331,12 +388,30 @@ export default function Admin() {
           </View>
         )}
 
-        {/* Recent Student Notes / Comments */}
+        {/* Student Reviews & Feedback */}
         <View style={s.sectionWrap}>
-          <Text style={[s.sectionHeader, { color: colors.textMuted }]}>RECENT STUDENT NOTES (ANONYMOUS)</Text>
+          <Text style={[s.sectionHeader, { color: colors.textMuted }]}>
+            STUDENT REVIEWS & FEEDBACK ({comments.length})
+          </Text>
           {comments.length === 0 ? (
             <Card variant="bordered">
-              <Text style={[s.emptyNotice, { color: colors.textMuted }]}>No individual notes submitted recently.</Text>
+              <Text style={[s.emptyNotice, { color: colors.textMuted }]}>No student reviews submitted yet.</Text>
+              <Pressable
+                style={[s.seedBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.primary }]}
+                onPress={async () => {
+                  try {
+                    setRefreshing(true);
+                    await seedDemoRatings(hostelId);
+                    await load();
+                  } finally {
+                    setRefreshing(false);
+                  }
+                }}
+              >
+                <Text style={[s.seedBtnText, { color: colors.primary }]}>
+                  ✨ Seed Demo Student Reviews & Photos
+                </Text>
+              </Pressable>
             </Card>
           ) : (
             comments.map((c) => {
@@ -344,9 +419,10 @@ export default function Admin() {
               return (
                 <View key={c.rating_id} style={[s.commentCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                   <View style={[GLOBAL_STYLES.rowBetween, { marginBottom: SPACING.xs }]}>
-                    <Text style={[TYPOGRAPHY.caption, { color: colors.textMuted }]}>
+                    <Text style={[TYPOGRAPHY.caption, { color: colors.textMuted, flex: 1, marginRight: SPACING.xs }]}>
                       {c.meal_type ? c.meal_type[0].toUpperCase() + c.meal_type.slice(1) : 'Meal'} ·{' '}
                       {c.meal_date ? dayLabel(c.meal_date) : ''}
+                      {c.created_at ? ` · ${formatReviewTime(c.created_at)}` : ''}
                     </Text>
                     {c.rating > 0 ? (
                       <Text
@@ -363,12 +439,25 @@ export default function Admin() {
                     <Text style={[s.commentText, { color: colors.textMain }]}>&quot;{c.comment}&quot;</Text>
                   ) : null}
 
+                  {c.tags && c.tags.length > 0 ? (
+                    <View style={s.commentTagsRow}>
+                      {c.tags.map((tag) => (
+                        <View
+                          key={tag}
+                          style={[s.commentTagBadge, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}
+                        >
+                          <Text style={[s.commentTagText, { color: colors.textSecondary }]}>#{tag}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+
                   {photoUrl ? (
                     <Pressable
                       onPress={() =>
                         setSelectedPhoto({
                           url: photoUrl,
-                          title: `${c.meal_type ? c.meal_type[0].toUpperCase() + c.meal_type.slice(1) : 'Meal'} · ${c.meal_date ? dayLabel(c.meal_date) : ''}`,
+                          title: `${c.meal_type ? c.meal_type[0].toUpperCase() + c.meal_type.slice(1) : 'Meal'} · ${c.meal_date ? dayLabel(c.meal_date) : ''}${c.created_at ? ` · ${formatReviewTime(c.created_at)}` : ''}`,
                           rating: c.rating,
                           comment: c.comment,
                         })
@@ -453,6 +542,23 @@ const s = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     paddingTop: SPACING.sm,
     paddingBottom: SPACING.xxl,
+  },
+  rangeBar: {
+    flexDirection: 'row',
+    gap: SPACING.xs,
+    marginBottom: SPACING.md,
+  },
+  rangeTab: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 7,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rangeTabText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   errorBanner: {
     backgroundColor: '#FEE2E2',
@@ -542,6 +648,22 @@ const s = StyleSheet.create({
     ...TYPOGRAPHY.body,
     fontStyle: 'italic',
     color: COLORS.textMain,
+  },
+  commentTagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.xs,
+    marginTop: SPACING.xs,
+  },
+  commentTagBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+  },
+  commentTagText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
   commentPhotoBtn: {
     marginTop: SPACING.sm,
@@ -660,5 +782,19 @@ const s = StyleSheet.create({
     ...TYPOGRAPHY.body,
     fontStyle: 'italic',
     marginTop: SPACING.xs,
+  },
+  seedBtn: {
+    marginTop: SPACING.md,
+    paddingVertical: 12,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  seedBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

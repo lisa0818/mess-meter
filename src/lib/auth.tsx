@@ -43,16 +43,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setEmail(userEmail || null);
 
-    let foundHostelName = false;
-
     // Try RPC first
     const { data: rpcData, error: rpcError } = await supabase.rpc('get_my_profile');
+    let currentHostelId: string | null = null;
+    let currentHostelName: string | null = null;
+
     if (!rpcError && rpcData && rpcData.length > 0) {
       const p = rpcData[0];
-      if (p.hostel_name) {
-        setHostelName(p.hostel_name);
-        foundHostelName = true;
-      }
+      if (p.hostel_id) currentHostelId = p.hostel_id;
+      if (p.hostel_name) currentHostelName = p.hostel_name;
       setRole((p.role as 'student' | 'admin') ?? 'student');
       if (p.email) setEmail(p.email);
     }
@@ -63,20 +62,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .eq('id', uid)
       .maybeSingle();
 
-    setHostelId(data?.hostel_id ?? null);
-    if (data?.role) {
-      setRole((data.role as 'student' | 'admin') ?? 'student');
+    if (data) {
+      currentHostelId = data.hostel_id ?? null;
+      if (data.role) {
+        setRole((data.role as 'student' | 'admin') ?? 'student');
+      }
+    } else {
+      // Profile does not exist yet for this user. Auto-create it!
+      try {
+        await supabase
+          .from('profiles')
+          .upsert({ id: uid, role: 'student' }, { onConflict: 'id' });
+      } catch (err: any) {
+        console.warn('Auto profile create warning:', err?.message);
+      }
     }
 
-    if (data?.hostel_id && !foundHostelName) {
-      const { data: hData } = await supabase
-        .from('hostels')
-        .select('name')
-        .eq('id', data.hostel_id)
-        .maybeSingle();
-      setHostelName(hData?.name || 'Demo Hostel A');
-    } else if (!foundHostelName) {
-      setHostelName('Demo Hostel A');
+    setHostelId(currentHostelId);
+
+    if (currentHostelId) {
+      if (!currentHostelName) {
+        const { data: hData } = await supabase
+          .from('hostels')
+          .select('name')
+          .eq('id', currentHostelId)
+          .maybeSingle();
+        currentHostelName = hData?.name || null;
+      }
+      setHostelName(currentHostelName || 'My Hostel');
+    } else {
+      setHostelName(null);
     }
 
     setLoading(false);

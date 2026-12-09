@@ -2,9 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -13,6 +16,7 @@ import {
 } from 'react-native';
 import { Card, Header, PrimaryButton } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
+import { getHostelInviteCode, leaveCurrentHostel } from '../../lib/hostels';
 import { haptic } from '../../lib/haptics';
 import {
   cancelReminders,
@@ -32,13 +36,49 @@ import {
 
 export default function Profile() {
   const router = useRouter();
-  const { session, email, hostelName, role, refreshProfile } = useAuth();
+  const { session, email, hostelId, hostelName, role, refreshProfile } = useAuth();
   const { themeMode, setThemeMode, colors } = useTheme();
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [remindersEnabled, setRemindersEnabled] = useState(true);
   const [changingPassword, setChangingPassword] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [busyPassword, setBusyPassword] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [leavingHostel, setLeavingHostel] = useState(false);
+  const [updatingRole, setUpdatingRole] = useState(false);
+
+  const handleToggleRole = async () => {
+    const nextRole = role === 'admin' ? 'student' : 'admin';
+    if (!session?.user?.id) return;
+    setUpdatingRole(true);
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ role: nextRole })
+        .eq('id', session.user.id);
+      if (error) throw error;
+      await refreshProfile();
+      haptic.success();
+      Alert.alert(
+        'Role Updated',
+        nextRole === 'admin'
+          ? 'Switched to Mess Admin mode! You now have full access to Menu Management and Admin Analytics.'
+          : 'Switched to Student mode! You can now submit daily ratings and vote in polls.'
+      );
+    } catch (err: any) {
+      Alert.alert('Could not switch role', err?.message || 'Error updating role.');
+    } finally {
+      setUpdatingRole(false);
+    }
+  };
+
+  useEffect(() => {
+    if (hostelId) {
+      getHostelInviteCode(hostelId).then((c) => {
+        if (c) setInviteCode(c);
+      });
+    }
+  }, [hostelId]);
 
   useEffect(() => {
     AsyncStorage.getItem('reminders_enabled').then((val) => {
@@ -84,32 +124,33 @@ export default function Profile() {
   };
 
   const handleLeaveHostel = () => {
-    Alert.alert(
-      'Leave hostel',
-      'Are you sure you want to leave your current hostel? You will need an invite code to join again.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Leave',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const { error: rpcErr } = await supabase.rpc('leave_hostel');
-              if (rpcErr && session?.user.id) {
-                await supabase
-                  .from('profiles')
-                  .update({ hostel_id: null })
-                  .eq('id', session.user.id);
-              }
-              await refreshProfile();
-              router.replace('/join');
-            } catch (e: any) {
-              Alert.alert('Error', e?.message || 'Could not leave hostel.');
-            }
-          },
-        },
-      ]
-    );
+    const confirmMsg =
+      'Are you sure you want to leave your current hostel? You will need an invite code to join again.';
+
+    const performLeave = async () => {
+      setLeavingHostel(true);
+      try {
+        await leaveCurrentHostel(session?.user?.id);
+        await refreshProfile();
+        router.replace('/join');
+      } catch (e: any) {
+        Alert.alert('Error', e?.message || 'Could not leave hostel.');
+      } finally {
+        setLeavingHostel(false);
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(confirmMsg)) {
+        performLeave();
+      }
+      return;
+    }
+
+    Alert.alert('Leave hostel', confirmMsg, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Leave', style: 'destructive', onPress: performLeave },
+    ]);
   };
 
   const handleSignOut = async () => {
@@ -117,9 +158,21 @@ export default function Profile() {
     await supabase.auth.signOut();
   };
 
+  const handleShareCode = async () => {
+    haptic.selection();
+    const code = inviteCode || 'MESS01';
+    try {
+      await Share.share({
+        message: `Join ${displayHostel} on Mess Meter! Download the app and enter invite code: ${code}`,
+      });
+    } catch {
+      // Ignore
+    }
+  };
+
   const userInitial = (email?.[0] || session?.user.email?.[0] || 'U').toUpperCase();
   const displayEmail = email || session?.user.email || 'user@university.edu';
-  const displayHostel = hostelName || 'Demo Hostel A';
+  const displayHostel = hostelName || (hostelId ? 'My Hostel' : 'No hostel assigned');
 
   return (
     <View style={[s.screen, { backgroundColor: colors.background }]}>
@@ -143,12 +196,15 @@ export default function Profile() {
           </Text>
 
           <View style={[GLOBAL_STYLES.rowStart, { gap: SPACING.sm, marginTop: SPACING.xs }]}>
-            <View
+            <Pressable
+              onPress={handleToggleRole}
+              disabled={updatingRole}
               style={
                 role === 'admin'
                   ? [s.adminBadge, { backgroundColor: colors.secondaryLight }]
                   : [s.studentBadge, { backgroundColor: colors.surfaceSubtle }]
               }
+              hitSlop={8}
             >
               <Text
                 style={
@@ -157,12 +213,45 @@ export default function Profile() {
                     : [s.studentBadgeText, { color: colors.textSecondary }]
                 }
               >
-                {role === 'admin' ? 'Mess Admin' : 'Student'}
+                {updatingRole
+                  ? 'Updating...'
+                  : role === 'admin'
+                  ? '👑 Mess Admin (Tap to switch)'
+                  : '🎓 Student (Tap to switch)'}
               </Text>
-            </View>
+            </Pressable>
             <Text style={[s.hostelTag, { color: colors.textMuted }]}>🏠 {displayHostel}</Text>
           </View>
         </Card>
+
+        {/* Hostel Invite Code Section */}
+        {hostelId ? (
+          <>
+            <Text style={[s.sectionHeader, { marginTop: SPACING.lg, color: colors.textMuted }]}>HOSTEL INVITE CODE</Text>
+            <Card variant="bordered">
+              <View style={GLOBAL_STYLES.rowBetween}>
+                <View style={{ flex: 1, marginRight: SPACING.md }}>
+                  <Text style={[TYPOGRAPHY.bodyBold, { color: colors.textMain }]}>{displayHostel}</Text>
+                  <Text style={[s.subText, { color: colors.textMuted }]}>
+                    {role === 'admin'
+                      ? 'Share this invite code with students to let them join your hostel mess.'
+                      : 'Your hostel mess invite code.'}
+                  </Text>
+                </View>
+                <View style={[s.codePill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                  <Text style={[s.codeText, { color: colors.primary }]}>{inviteCode || 'MESS01'}</Text>
+                </View>
+              </View>
+              <View style={[s.divider, { backgroundColor: colors.border }]} />
+              <Pressable style={GLOBAL_STYLES.rowBetween} onPress={handleShareCode} hitSlop={8}>
+                <Text style={[TYPOGRAPHY.body, { color: colors.primary, fontWeight: '600' }]}>
+                  📤 Share Invite Code
+                </Text>
+                <Text style={[s.actionLink, { color: colors.primary }]}>Share →</Text>
+              </Pressable>
+            </Card>
+          </>
+        ) : null}
 
         {/* Preferences Section */}
         <Text style={[s.sectionHeader, { color: colors.textMuted }]}>NOTIFICATIONS & ALERTS</Text>
@@ -290,9 +379,32 @@ export default function Profile() {
             style={GLOBAL_STYLES.rowBetween}
             onPress={handleLeaveHostel}
             hitSlop={8}
+            disabled={leavingHostel || !hostelId}
           >
-            <Text style={[TYPOGRAPHY.body, { color: colors.danger }]}>Leave Current Hostel</Text>
-            <Text style={[s.chevron, { color: colors.danger }]}>→</Text>
+            <Text
+              style={[
+                TYPOGRAPHY.body,
+                { color: !hostelId ? colors.textMuted : colors.danger },
+              ]}
+            >
+              {leavingHostel
+                ? 'Leaving hostel...'
+                : !hostelId
+                ? 'Not enrolled in a hostel'
+                : 'Leave Current Hostel'}
+            </Text>
+            {leavingHostel ? (
+              <ActivityIndicator size="small" color={colors.danger} />
+            ) : (
+              <Text
+                style={[
+                  s.chevron,
+                  { color: !hostelId ? colors.textMuted : colors.danger },
+                ]}
+              >
+                →
+              </Text>
+            )}
           </Pressable>
 
           <View style={[s.divider, { backgroundColor: colors.border }]} />
@@ -382,6 +494,17 @@ const s = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: COLORS.secondary,
+  },
+  codePill: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.xs + 2,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+  },
+  codeText: {
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: 2,
   },
   hostelTag: {
     ...TYPOGRAPHY.caption,

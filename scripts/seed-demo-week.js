@@ -157,7 +157,23 @@ async function seed() {
     }
   }
 
-  console.log(`\n🎉 Done! Successfully seeded ${totalMeals} demo meals for the week.`);
+  console.log(`\n🎉 Successfully seeded ${totalMeals} demo meals for the week.`);
+
+  // Seed demo ratings & student reviews
+  console.log('\nSeeding student ratings, reviews, feedback tags, and plate photos...');
+  try {
+    const { data: ratingData, error: ratingErr } = await supabase.rpc('seed_demo_ratings', {
+      p_hostel_id: hostelId || null,
+    });
+    if (ratingErr) {
+      console.warn('Note: Could not run seed_demo_ratings RPC:', ratingErr.message);
+      console.warn('Run migration 012_demo_ratings_seed.sql in Supabase SQL editor to populate ratings.');
+    } else {
+      console.log(`✨ Successfully seeded ${ratingData?.ratings_seeded ?? 0} student ratings & reviews!`);
+    }
+  } catch (err) {
+    console.warn('Rating seed notice:', err.message);
+  }
 }
 
 seed().catch((err) => {

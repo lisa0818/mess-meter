@@ -18,7 +18,7 @@ import { BackLink, Card, Header, PrimaryButton } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { haptic } from '../lib/haptics';
 import { useTheme } from '../theme/ThemeContext';
-import { submitRating } from '../lib/ratings';
+import { getPlatePhotoUrl, submitRating } from '../lib/ratings';
 import { supabase } from '../lib/supabase';
 import {
   COLORS,
@@ -159,7 +159,7 @@ export default function Rate() {
             .from('plate-photos')
             .upload(path, decode(photo.base64), { contentType: 'image/jpeg' });
           if (!upErr) {
-            photoPath = path;
+            photoPath = getPlatePhotoUrl(path);
           } else {
             console.warn('Plate photo upload warning:', upErr.message);
           }

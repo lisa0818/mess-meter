@@ -16,7 +16,15 @@ import {
 import { Card, Header, PrimaryButton } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { useTheme } from '../../theme/ThemeContext';
-import { copyDayMenu, deleteMeal, getMealsForDate, Meal, seedDemoWeek, upsertMeal } from '../../lib/meals';
+import {
+  copyDayMenu,
+  deleteMealSlot,
+  getMealsForDate,
+  Meal,
+  seedDemoRatings,
+  seedDemoWeek,
+  upsertMeal,
+} from '../../lib/meals';
 import {
   COLORS,
   GLOBAL_STYLES,
@@ -55,6 +63,7 @@ export default function MenuManagement() {
   const [editingSlot, setEditingSlot] = useState<string | null>(null);
   const [draftItems, setDraftItems] = useState<string>('');
   const [savingSlot, setSavingSlot] = useState<string | null>(null);
+  const [deletingSlot, setDeletingSlot] = useState<string | null>(null);
 
   // Generate 7 days around the current week
   const dateList = Array.from({ length: 7 }, (_, i) => {
@@ -68,14 +77,17 @@ export default function MenuManagement() {
     };
   });
 
-  const loadMeals = useCallback(async () => {
-    try {
-      const data = await getMealsForDate(selectedDate, hostelId);
-      setMeals(data);
-    } catch (e: any) {
-      Alert.alert('Error loading menu', e?.message || 'Could not fetch meals.');
-    }
-  }, [selectedDate, hostelId]);
+  const loadMeals = useCallback(
+    async (dateToLoad: string = selectedDate) => {
+      try {
+        const data = await getMealsForDate(dateToLoad, hostelId);
+        setMeals(data);
+      } catch (e: any) {
+        Alert.alert('Error loading menu', e?.message || 'Could not fetch meals.');
+      }
+    },
+    [selectedDate, hostelId]
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -112,8 +124,31 @@ export default function MenuManagement() {
     }
 
     setSavingSlot(slotType);
+    const existing = meals.find((m) => m.meal_type === slotType);
+    const previousMeals = [...meals];
+
+    // Optimistic UI update: instantly update local state
+    setMeals((prev) => {
+      const idx = prev.findIndex((m) => m.meal_type === slotType);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = { ...copy[idx], menu_items: items };
+        return copy;
+      }
+      return [
+        ...prev,
+        {
+          hostel_id: hostelId,
+          meal_date: selectedDate,
+          meal_type: slotType,
+          menu_items: items,
+        },
+      ];
+    });
+    setEditingSlot(null);
+    setDraftItems('');
+
     try {
-      const existing = meals.find((m) => m.meal_type === slotType);
       await upsertMeal({
         id: existing?.id,
         hostel_id: hostelId,
@@ -122,9 +157,8 @@ export default function MenuManagement() {
         menu_items: items,
       });
       await loadMeals();
-      setEditingSlot(null);
-      setDraftItems('');
     } catch (e: any) {
+      setMeals(previousMeals);
       Alert.alert('Could not save', e?.message || 'Something went wrong.');
     } finally {
       setSavingSlot(null);
@@ -133,81 +167,119 @@ export default function MenuManagement() {
 
   const handleDeleteSlot = (slotType: string) => {
     const existing = meals.find((m) => m.meal_type === slotType);
-    if (!existing?.id) return;
 
-    Alert.alert(
-      'Delete meal',
-      `Are you sure you want to remove ${slotType} for this date?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteMeal(existing.id!);
-              await loadMeals();
-            } catch (e: any) {
-              Alert.alert('Could not delete', e?.message || 'Error deleting meal.');
-            }
-          },
-        },
-      ]
-    );
+    const performDelete = async () => {
+      setDeletingSlot(slotType);
+      const previousMeals = [...meals];
+
+      // Optimistic UI delete: instantly remove from local state
+      setMeals((prev) => prev.filter((m) => m.meal_type !== slotType));
+
+      try {
+        await deleteMealSlot(selectedDate, slotType, hostelId, existing?.id);
+        await loadMeals();
+      } catch (e: any) {
+        setMeals(previousMeals);
+        Alert.alert('Could not delete', e?.message || 'Error deleting meal.');
+      } finally {
+        setDeletingSlot(null);
+      }
+    };
+
+    const confirmMsg = `Are you sure you want to remove ${slotType} for ${selectedDate}?`;
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(confirmMsg)) {
+        performDelete();
+      }
+      return;
+    }
+
+    Alert.alert('Delete meal', confirmMsg, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: performDelete,
+      },
+    ]);
   };
 
   const handleCopyYesterday = async () => {
     const prevDate = new Date(selectedDate);
     prevDate.setDate(prevDate.getDate() - 1);
     const prevStr = fmtDate(prevDate);
+    const confirmMsg = `Copy all meals from ${prevStr} to ${selectedDate}? Existing meals on this date will be replaced.`;
 
-    Alert.alert(
-      'Copy previous day menu',
-      `Copy all meals from ${prevStr} to ${selectedDate}? Existing meals on this date will be replaced.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Copy & Replace',
-          onPress: async () => {
-            try {
-              setLoading(true);
-              const count = await copyDayMenu(prevStr, selectedDate, hostelId);
-              await loadMeals();
-              Alert.alert('Success', `Copied ${count} meals from previous day.`);
-            } catch (e: any) {
-              Alert.alert('Copy failed', e?.message || 'Could not copy menu.');
-            } finally {
-              setLoading(false);
-            }
-          },
-        },
-      ]
-    );
+    const performCopy = async () => {
+      try {
+        setLoading(true);
+        const count = await copyDayMenu(prevStr, selectedDate, hostelId);
+        await loadMeals();
+        Alert.alert('Success', `Copied ${count} meals from previous day.`);
+      } catch (e: any) {
+        Alert.alert('Copy failed', e?.message || 'Could not copy menu.');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(confirmMsg)) {
+        performCopy();
+      }
+      return;
+    }
+
+    Alert.alert('Copy previous day menu', confirmMsg, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Copy & Replace',
+        onPress: performCopy,
+      },
+    ]);
   };
 
   const handleSeedDemoWeek = () => {
-    Alert.alert(
-      'Set up demo week',
-      'This will populate 7 continuous days of breakfast, lunch, snacks, and dinner around today for your demo.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Load Demo Menu',
-          onPress: async () => {
-            try {
-              setLoading(true);
-              const count = await seedDemoWeek(hostelId);
-              await loadMeals();
-              Alert.alert('Demo Week Ready 🎉', `Scheduled ${count} meals across the week.`);
-            } catch (e: any) {
-              Alert.alert('Seed failed', e?.message || 'Could not load demo meals.');
-            } finally {
-              setLoading(false);
-            }
-          },
-        },
-      ]
-    );
+    const confirmMsg =
+      'This will schedule a full 7-day menu AND populate realistic student reviews, ratings, tags, and plate photos.';
+
+    const performSeed = async () => {
+      try {
+        setLoading(true);
+        const count = await seedDemoWeek(hostelId);
+        let ratingCount = 0;
+        try {
+          ratingCount = await seedDemoRatings(hostelId);
+        } catch {
+          // Ignore
+        }
+        await loadMeals();
+        Alert.alert(
+          'Demo Ready 🎉',
+          `Scheduled ${count} meals and populated ${ratingCount > 0 ? `${ratingCount} student ratings` : 'demo student ratings & reviews'}.`
+        );
+      } catch (e: any) {
+        Alert.alert('Seed failed', e?.message || 'Could not load demo meals.');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(confirmMsg)) {
+        performSeed();
+      }
+      return;
+    }
+
+    Alert.alert('Set up demo week', confirmMsg, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Load Menu & Reviews',
+        onPress: performSeed,
+      },
+    ]);
   };
 
   if (role !== 'admin') return null;
@@ -249,6 +321,7 @@ export default function MenuManagement() {
                 onPress={() => {
                   setSelectedDate(d.iso);
                   setEditingSlot(null);
+                  loadMeals(d.iso);
                 }}
                 style={[
                   s.dateChip,
@@ -342,6 +415,7 @@ export default function MenuManagement() {
                     <Pressable
                       onPress={() => startEdit(slot.type, mealData?.menu_items)}
                       style={[s.editPill, { backgroundColor: colors.surfaceSubtle }]}
+                      hitSlop={8}
                     >
                       <Text style={[s.editPillText, { color: colors.primary }]}>
                         {hasItems ? 'Edit' : '+ Add'}
@@ -392,9 +466,12 @@ export default function MenuManagement() {
                     <View style={s.itemFooterRow}>
                       <Pressable
                         onPress={() => handleDeleteSlot(slot.type)}
-                        hitSlop={6}
+                        disabled={deletingSlot === slot.type}
+                        hitSlop={8}
                       >
-                        <Text style={s.deleteText}>Delete meal</Text>
+                        <Text style={[s.deleteText, deletingSlot === slot.type && { opacity: 0.5 }]}>
+                          {deletingSlot === slot.type ? 'Deleting...' : 'Delete meal'}
+                        </Text>
                       </Pressable>
                     </View>
                   </View>

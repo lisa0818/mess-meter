@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, PrimaryButton } from '../components/ui';
 import { supabase } from '../lib/supabase';
 import { useTheme } from '../theme/ThemeContext';
@@ -21,11 +22,13 @@ import {
 } from '../theme/designSystem';
 
 export default function Login() {
+  const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [mode, setMode] = useState<'in' | 'up'>('in');
   const [busy, setBusy] = useState(false);
+  const passwordRef = useRef<any>(null);
 
   const submit = async () => {
     if (!email.includes('@') || password.length < 6) {
@@ -36,23 +39,31 @@ export default function Login() {
       return;
     }
     setBusy(true);
-    const creds = { email: email.trim(), password };
-    if (mode === 'in') {
-      const { error } = await supabase.auth.signInWithPassword(creds);
-      setBusy(false);
-      if (error) Alert.alert('Could not continue', error.message);
-    } else {
+    try {
+      const creds = { email: email.trim(), password };
+      if (mode === 'in') {
+        const { error } = await supabase.auth.signInWithPassword(creds);
+        if (error) Alert.alert('Could not continue', error.message);
+        return;
+      }
+
       const { data, error } = await supabase.auth.signUp(creds);
-      setBusy(false);
       if (error) {
         Alert.alert('Could not continue', error.message);
       } else if (!data.session) {
         Alert.alert(
-          'Check your email ✉️',
-          `We sent a verification link to ${email.trim()}. Open it to activate your account, then come back and sign in.`
+          'Verify your email',
+          `Email confirmation is required before you can sign in. Open the verification link sent to ${email.trim()}, then come back and sign in.`
         );
         setMode('in');
       }
+    } catch (error) {
+      Alert.alert(
+        'Could not connect',
+        error instanceof Error ? error.message : 'Please check your connection and try again.'
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -60,102 +71,140 @@ export default function Login() {
     <KeyboardAvoidingView
       style={[s.screen, { backgroundColor: colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
     >
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={s.content}
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={[
+          s.content,
+          {
+            paddingTop: Math.max(insets.top + SPACING.md, 36),
+            paddingBottom: Math.max(insets.bottom + SPACING.xl, 90),
+          },
+        ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Brand Hero */}
-        <View style={s.hero}>
-          <View style={[s.brandBadge, { backgroundColor: colors.primaryLight, borderColor: colors.primary }]}>
-            <Text style={s.brandBadgeEmoji}>🍛</Text>
+        <View style={s.innerWrapper}>
+          {/* Brand Hero */}
+          <View style={s.hero}>
+            <View style={[s.brandBadge, { backgroundColor: colors.primaryLight, borderColor: colors.primary }]}>
+              <Text style={s.brandBadgeEmoji}>🍛</Text>
+            </View>
+            <Text style={[TYPOGRAPHY.h1, { color: colors.textMain, textAlign: 'center' }]}>
+              Mess Meter
+            </Text>
+            <Text style={[s.tagline, { color: colors.textSecondary }]}>
+              Rate every meal in 10 seconds. Real quality change.
+            </Text>
           </View>
-          <Text style={[TYPOGRAPHY.h1, { color: colors.textMain }]}>Mess Meter</Text>
-          <Text style={[s.tagline, { color: colors.textSecondary }]}>Rate every meal in 10 seconds. Real quality change.</Text>
-        </View>
 
-        {/* Auth Form Card */}
-        <Card variant="bordered" style={s.authCard}>
-          {/* Segmented Mode Selector */}
-          <View style={[s.segmentContainer, { backgroundColor: colors.surfaceSubtle }]}>
-            <Pressable
-              style={[
-                s.segmentTab,
-                mode === 'in'
-                  ? [s.segmentTabActive, { backgroundColor: colors.surface }]
-                  : s.segmentTabInactive,
-              ]}
-              onPress={() => setMode('in')}
-            >
-              <Text
+          {/* Auth Form Card */}
+          <Card variant="bordered" style={s.authCard}>
+            {/* Segmented Mode Selector */}
+            <View style={[s.segmentContainer, { backgroundColor: colors.surfaceSubtle }]}>
+              <Pressable
                 style={[
-                  s.segmentText,
+                  s.segmentTab,
                   mode === 'in'
-                    ? [s.segmentTextActive, { color: colors.textMain }]
-                    : [s.segmentTextInactive, { color: colors.textMuted }],
+                    ? [s.segmentTabActive, { backgroundColor: colors.surface }]
+                    : s.segmentTabInactive,
                 ]}
+                onPress={() => setMode('in')}
               >
-                Sign In
-              </Text>
-            </Pressable>
+                <Text
+                  style={[
+                    s.segmentText,
+                    mode === 'in'
+                      ? [s.segmentTextActive, { color: colors.textMain }]
+                      : [s.segmentTextInactive, { color: colors.textMuted }],
+                  ]}
+                >
+                  Sign In
+                </Text>
+              </Pressable>
 
-            <Pressable
-              style={[
-                s.segmentTab,
-                mode === 'up'
-                  ? [s.segmentTabActive, { backgroundColor: colors.surface }]
-                  : s.segmentTabInactive,
-              ]}
-              onPress={() => setMode('up')}
-            >
-              <Text
+              <Pressable
                 style={[
-                  s.segmentText,
+                  s.segmentTab,
                   mode === 'up'
-                    ? [s.segmentTextActive, { color: colors.textMain }]
-                    : [s.segmentTextInactive, { color: colors.textMuted }],
+                    ? [s.segmentTabActive, { backgroundColor: colors.surface }]
+                    : s.segmentTabInactive,
                 ]}
+                onPress={() => setMode('up')}
               >
-                Create Account
-              </Text>
-            </Pressable>
+                <Text
+                  style={[
+                    s.segmentText,
+                    mode === 'up'
+                      ? [s.segmentTextActive, { color: colors.textMain }]
+                      : [s.segmentTextInactive, { color: colors.textMuted }],
+                  ]}
+                >
+                  Create Account
+                </Text>
+              </Pressable>
+            </View>
+
+            <Text style={[s.inputLabel, { color: colors.textMuted }]}>CAMPUS EMAIL</Text>
+            <TextInput
+              style={[
+                s.input,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.border,
+                  color: colors.textMain,
+                },
+              ]}
+              placeholder="student@university.edu"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              autoComplete="email"
+              textContentType="emailAddress"
+              returnKeyType="next"
+              onSubmitEditing={() => passwordRef.current?.focus()}
+              blurOnSubmit={false}
+              value={email}
+              onChangeText={setEmail}
+            />
+
+            <Text style={[s.inputLabel, { color: colors.textMuted, marginTop: SPACING.md }]}>PASSWORD</Text>
+            <TextInput
+              ref={passwordRef}
+              style={[
+                s.input,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.border,
+                  color: colors.textMain,
+                },
+              ]}
+              placeholder="At least 6 characters"
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry
+              autoComplete="password"
+              textContentType="password"
+              returnKeyType="done"
+              onSubmitEditing={submit}
+              value={password}
+              onChangeText={setPassword}
+            />
+
+            <PrimaryButton
+              label={mode === 'in' ? 'Sign In' : 'Create Account'}
+              onPress={submit}
+              busy={busy}
+              style={s.submitBtn}
+            />
+          </Card>
+
+          {/* Footer info */}
+          <View style={s.footer}>
+            <Text style={[s.footerText, { color: colors.textMuted }]}>
+              🔒 100% Anonymous Ratings · Direct to Mess Management
+            </Text>
           </View>
-
-          <Text style={[s.inputLabel, { color: colors.textMuted }]}>CAMPUS EMAIL</Text>
-          <TextInput
-            style={[s.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.textMain }]}
-            placeholder="student@university.edu"
-            placeholderTextColor={colors.textMuted}
-            autoCapitalize="none"
-            keyboardType="email-address"
-            value={email}
-            onChangeText={setEmail}
-          />
-
-          <Text style={[s.inputLabel, { color: colors.textMuted, marginTop: SPACING.md }]}>PASSWORD</Text>
-          <TextInput
-            style={[s.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.textMain }]}
-            placeholder="At least 6 characters"
-            placeholderTextColor={colors.textMuted}
-            secureTextEntry
-            value={password}
-            onChangeText={setPassword}
-          />
-
-          <PrimaryButton
-            label={mode === 'in' ? 'Sign In' : 'Create Account'}
-            onPress={submit}
-            busy={busy}
-            style={s.submitBtn}
-          />
-        </Card>
-
-        {/* Footer info */}
-        <View style={s.footer}>
-          <Text style={[s.footerText, { color: colors.textMuted }]}>
-            🔒 100% Anonymous Ratings · Direct to Mess Management
-          </Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -170,32 +219,34 @@ const s = StyleSheet.create({
   content: {
     flexGrow: 1,
     paddingHorizontal: SPACING.lg,
-    paddingTop: Platform.OS === 'ios' ? 70 : 50,
-    paddingBottom: SPACING.xl,
-    justifyContent: 'center',
+  },
+  innerWrapper: {
+    width: '100%',
+    maxWidth: 420,
+    alignSelf: 'center',
   },
   hero: {
     alignItems: 'center',
-    marginBottom: SPACING.xl,
+    marginBottom: SPACING.lg,
   },
   brandBadge: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     backgroundColor: COLORS.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: SPACING.md,
+    marginBottom: SPACING.sm,
     borderWidth: 1,
     borderColor: COLORS.primary,
   },
   brandBadgeEmoji: {
-    fontSize: 32,
+    fontSize: 28,
   },
   tagline: {
     ...TYPOGRAPHY.body,
     color: COLORS.textSecondary,
-    marginTop: SPACING.xs,
+    marginTop: 2,
     textAlign: 'center',
   },
   authCard: {
@@ -271,3 +322,5 @@ const s = StyleSheet.create({
     textAlign: 'center',
   },
 });
+
+
