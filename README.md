@@ -14,10 +14,6 @@ Mess Meter is a cross-platform hostel mess feedback app built with Expo, React N
 - Save ratings while offline and automatically sync them when the connection returns.
 - Join a hostel using a shared invite code.
 - Vote for the preferred option in weekly meal polls.
-- Send bug reports, feature ideas, or general feedback.
-- Receive scheduled daily meal reminders.
-- Switch between light and dark themes.
-- Change their password, leave a hostel, or sign out.
 
 ### For mess administrators
 
@@ -25,7 +21,6 @@ Mess Meter is a cross-platform hostel mess feedback app built with Expo, React N
 - Edit, add, delete, and copy meal slots.
 - View live student rating summaries and analytics.
 - Review the lowest-rated meals over configurable time ranges.
-- See common feedback tags, meal-type averages, and recent student reviews.
 - View and open submitted plate photos.
 - Create and close weekly menu polls.
 - Monitor live poll results and total student votes.
@@ -34,7 +29,7 @@ Mess Meter is a cross-platform hostel mess feedback app built with Expo, React N
 
 Each user belongs to a hostel profile. Students can only submit ratings and participate in polls for their assigned hostel, while administrators can manage and view data for their hostel. Authentication, menus, ratings, polls, feedback, profiles, and analytics are backed by Supabase.
 
-The app requires a Supabase backend for a full working experience. Several database RPC functions and row-level security policies are included in the migration files under `supabase/migrations`.
+The app requires a Supabase backend for a full working experience. 
 
 ## Tech stack
 
